@@ -93,7 +93,10 @@ Only requests made while DevTools is open are captured (a limitation of the `chr
 npm run dev    # rebuild on change; reload the extension + DevTools to pick it up
 npm run icons  # regenerate public/icons/*.png from scripts/icons.mjs
 npm test       # unit tests (sniffer, readers, codecs, checks, continuity, timeline/list/field models, diff, zip, EME parsers, hook + model)
+npm run test:e2e  # browser tests: builds, serves dist/ and drives the panel in Chromium with hand-built segments
 ```
+
+The browser tests run the built panel outside DevTools: `e2e/panel.ts` stands in for the DevTools page and hands segments to the panel as the network bridge does. Install the browser once with `npx playwright install chromium`.
 
 ## Branching and releases
 
