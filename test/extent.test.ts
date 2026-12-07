@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
+import { readBytes, readIsoBoxes, readUint8, type IsoBoxReadCursor, type IsoBoxReaderMap, type ParsedIsoBox } from '@svta/cml-iso-bmff';
 import { childrenOf, isRawBox } from '../src/boxes';
-import { extentOf } from '../src/extent';
+import { extentOf, trackReaders } from '../src/extent';
 import { readBoxes } from '../src/readers';
 
 const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -50,4 +50,13 @@ test('a reader that fails keeps its box raw with the error; the siblings still p
   assert.equal(a.type, 'avcC');
   assert.match(extentOf(a).error ?? '', /./);
   assert.equal((h as unknown as { sequenceNumber: number }).sequenceNumber, 9);
+});
+
+test('trackReaders: a uuid reader starts after usertype, so the header has 16 more bytes', () => {
+  const usertype = Array.from({ length: 16 }, (_, i) => i);
+  const bytes = new Uint8Array(boxBytes('uuid', usertype, [7]));
+  const uuid = (c: IsoBoxReadCursor) => ({ type: 'uuid', userType: readBytes(c, 16), value: readUint8(c) });
+  const [b] = readIsoBoxes(bytes, { readers: trackReaders({ uuid }) as IsoBoxReaderMap });
+  assert.equal((b as unknown as { value: number }).value, 7);
+  assert.deepEqual(extentOf(b), { offset: 0, size: 25, headerSize: 24, error: undefined });
 });
