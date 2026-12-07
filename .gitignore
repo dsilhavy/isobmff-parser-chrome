@@ -3,3 +3,5 @@ dist/
 .idea/
 input
 specs
+test-results/
+playwright-report/
