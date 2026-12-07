@@ -5,7 +5,7 @@ import { drmSystemName, hexUuid, kidsOf } from '../src/codecs';
 
 const uuidBytes = (hex: string) => hex.replace(/-/g, '').match(/../g)!.map((h) => parseInt(h, 16));
 const pssh = (systemId: string, fields: Partial<ProtectionSystemSpecificHeaderBox>): ProtectionSystemSpecificHeaderBox =>
-  ({ type: 'pssh', version: 0, flags: 0, systemId: uuidBytes(systemId), kidCount: 0, kid: [], dataSize: 0, data: [], ...fields }) as ProtectionSystemSpecificHeaderBox & ParsedIsoBox;
+  ({ type: 'pssh', version: 0, flags: 0, systemId: new Uint8Array(uuidBytes(systemId)), kid: [], data: new Uint8Array(), ...fields }) as ProtectionSystemSpecificHeaderBox & ParsedIsoBox;
 
 const KID = '0123456789ab-cdef-0123-456789abcdef'.replace('-', ''); // 0123456789abcdef0123456789abcdef
 const WV = 'edef8ba9-79d6-4ace-a3c8-27dcd51d21ed';
@@ -24,13 +24,13 @@ test('drmSystemName knows the common systems', () => {
 });
 
 test('kidsOf: v1 kid list', () => {
-  const kids = kidsOf(pssh(WV, { version: 1, kidCount: 2, kid: [...uuidBytes(KID), ...uuidBytes(KID).reverse()] }));
+  const kids = kidsOf(pssh(WV, { version: 1, kid: [new Uint8Array(uuidBytes(KID)), new Uint8Array(uuidBytes(KID).reverse())] }));
   assert.deepEqual(kids, ['01234567-89ab-cdef-0123-456789abcdef', 'efcdab89-6745-2301-efcd-ab8967452301']);
 });
 
 test('kidsOf: Widevine protobuf key_ids (field 2)', () => {
   // field 1 algorithm varint 1, field 2 key_id (16 bytes), field 4 content_id "abc"
-  const data = [0x08, 0x01, 0x12, 0x10, ...uuidBytes(KID), 0x22, 0x03, 0x61, 0x62, 0x63];
+  const data = new Uint8Array([0x08, 0x01, 0x12, 0x10, ...uuidBytes(KID), 0x22, 0x03, 0x61, 0x62, 0x63]);
   assert.deepEqual(kidsOf(pssh(WV, { data })), ['01234567-89ab-cdef-0123-456789abcdef']);
 });
 
@@ -41,12 +41,12 @@ test('kidsOf: PlayReady XML KID (GUID byte order) and 4.x KID VALUE', () => {
   const b64 = Buffer.from(swapped).toString('base64');
   const xml = `<WRMHEADER><DATA><KID>${b64}</KID><PROTECTINFO><KIDS><KID ALGID="AESCTR" VALUE="${b64}"></KID></KIDS></PROTECTINFO></DATA></WRMHEADER>`;
   const utf16 = [...Buffer.from(xml, 'utf16le')];
-  const data = [...Array(10).fill(0), ...utf16]; // PRO header (10 bytes) then record data
+  const data = new Uint8Array([...Array(10).fill(0), ...utf16]); // PRO header (10 bytes) then record data
   assert.deepEqual(kidsOf(pssh(PR, { data })), ['01234567-89ab-cdef-0123-456789abcdef']);
 });
 
 test('kidsOf: unknown system without v1 kids yields nothing', () => {
-  assert.deepEqual(kidsOf(pssh('00000000-0000-0000-0000-000000000000', { data: [1, 2, 3] })), []);
+  assert.deepEqual(kidsOf(pssh('00000000-0000-0000-0000-000000000000', { data: new Uint8Array([1, 2, 3]) })), []);
 });
 
 import { codecString, trackCodec } from '../src/codecs';
@@ -84,7 +84,7 @@ test('codecString: encrypted entries use the original format from sinf/frma', ()
 });
 
 test('trackCodec reads the first stsd entry of a trak', () => {
-  const trak = box('trak', {}, [box('mdia', {}, [box('minf', {}, [box('stbl', {}, [box('stsd', { entries: [box('mp4a', {}, [box('esds', { objectTypeIndication: 0x40, audioObjectType: 5 })])] })])])])]);
+  const trak = box('trak', {}, [box('mdia', {}, [box('minf', {}, [box('stbl', {}, [box('stsd', {}, [box('mp4a', {}, [box('esds', { objectTypeIndication: 0x40, audioObjectType: 5 })])])])])])]);
   assert.equal(trackCodec(trak), 'mp4a.40.5');
   assert.equal(trackCodec(box('trak')), undefined);
 });

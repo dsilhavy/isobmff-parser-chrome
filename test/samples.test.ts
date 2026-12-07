@@ -1,17 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readIsoBoxes, type ParsedIsoBox, type TrackRunBox } from '@svta/cml-iso-bmff';
+import { type ParsedIsoBox, type TrackRunBox } from '@svta/cml-iso-bmff';
 import type { Segment } from '../src/capture';
-import { readerConfig } from '../src/readers';
+import { readBoxes } from '../src/readers';
 import { av1FrameType, av1ReducedStill, avcSliceType, frameType, hevcFrameType, sampleStats, trunSamples, type SampleInfo } from '../src/samples';
+import { box } from './box';
 
 const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const bytesOf = (type: string, ...parts: (number[] | Uint8Array)[]): number[] => {
   const payload = parts.flatMap((p) => [...p]);
   return [...u32(8 + payload.length), ...[...type].map((c) => c.charCodeAt(0)), ...payload];
 };
-const box = (type: string, fields: Record<string, unknown> = {}, boxes?: unknown[]): ParsedIsoBox =>
-  ({ type, size: 8, view: { byteOffset: 0 }, ...fields, ...(boxes ? { boxes } : {}) }) as unknown as ParsedIsoBox;
 const seg = (bytes: Uint8Array<ArrayBuffer>, boxes: ParsedIsoBox[]): Segment => ({ url: 'https://a/1.m4s', time: new Date(), bytes, boxes });
 
 // moof @ 0: tfhd default-base-is-moof, tfdt 1000, two truns
@@ -19,7 +18,7 @@ const tfhd = box('tfhd', { flags: 0x020008, trackId: 1, defaultSampleDuration: 5
 const trun1 = box('trun', { flags: 0x701, dataOffset: 200, firstSampleFlags: 0x02000000, samples: [{ sampleDuration: 100, sampleSize: 10 }, { sampleDuration: 100, sampleSize: 20, sampleFlags: 0x01010000 }] }) as TrackRunBox & ParsedIsoBox;
 const trun2 = box('trun', { flags: 0x000, samples: [{ sampleCompositionTimeOffset: 25 }] }) as TrackRunBox & ParsedIsoBox;
 const traf = box('traf', {}, [tfhd, box('tfdt', { baseMediaDecodeTime: 1000 }), trun1, trun2]);
-const moof = box('moof', { view: { byteOffset: 0 } }, [traf]);
+const moof = box('moof', {}, [traf]);
 const segment = seg(new Uint8Array(400), [moof]);
 
 test('trunSamples: dts across truns, defaults from tfhd then trex, first-sample flags', () => {
@@ -79,7 +78,7 @@ test('end to end: AVC slice types read from mdat through the parsed moof', () =>
   const moofB = bytesOf('moof', bytesOf('mfhd', [0, 0, 0, 0], u32(1)), trafB);
   assert.equal(moofB.length, 108);
   const bytes = new Uint8Array([...moofB, ...bytesOf('mdat', sample1, sample2)]);
-  const boxes = readIsoBoxes(bytes, readerConfig);
+  const boxes = readBoxes(bytes);
   const m = boxes[0];
   const t = (m as unknown as { boxes: ParsedIsoBox[] }).boxes[1];
   const tr = (t as unknown as { boxes: ParsedIsoBox[] }).boxes[2] as TrackRunBox & ParsedIsoBox;
@@ -117,7 +116,7 @@ test('trunSamples: codec selects the parser (HEVC by NAL type, AV1 by OBU)', () 
   const run = (bytes: number[], sizes: number[], codec: Parameters<typeof trunSamples>[5]) => {
     const tr = box('trun', { dataOffset: 0, samples: sizes.map((sampleSize) => ({ sampleSize })) }) as TrackRunBox & ParsedIsoBox;
     const tf = box('traf', {}, [box('tfhd', { flags: 0, trackId: 1 }), tr]);
-    return trunSamples(seg(new Uint8Array(bytes), []), box('moof', { view: { byteOffset: 0 } }, [tf]), tf, tr, undefined, codec);
+    return trunSamples(seg(new Uint8Array(bytes), []), box('moof', {}, [tf]), tf, tr, undefined, codec);
   };
   const nal = (n: number[]) => [...u32(n.length), ...n];
   const h = run([...nal([19 << 1, 1, 0xaf]), ...nal([1 << 1, 1, 0xaf])], [7, 7], { kind: 'hevc', nalLengthSize: 4 });

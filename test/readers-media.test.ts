@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readIsoBoxes } from '@svta/cml-iso-bmff';
-import { readerConfig } from '../src/readers';
+import { readBoxes } from '../src/readers';
 import { codecString } from '../src/codecs';
 import { derived } from '../src/field-model';
 
@@ -12,7 +11,7 @@ const boxBytes = (type: string, ...parts: (number[] | Uint8Array)[]): Uint8Array
 };
 const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const u16 = (n: number) => [(n >>> 8) & 255, n & 255];
-const parse = (bytes: Uint8Array) => readIsoBoxes(bytes, readerConfig)[0] as unknown as Any;
+const parse = (bytes: Uint8Array) => readBoxes(bytes)[0] as unknown as Any;
 /** Packs [value, bitCount] pairs MSB-first, zero-padded to a byte. */
 const bits = (...fields: [number, number][]): number[] => {
   const out: number[] = [];
@@ -34,13 +33,13 @@ const audioEntry = (type: string, ...children: Uint8Array[]) =>
   boxBytes(type, Array(6).fill(0), u16(1), Array(8).fill(0), u16(2), u16(16), u32(0), u32(48000 << 16), ...children);
 const visualEntry = (type: string, ...children: Uint8Array[]) =>
   boxBytes(type, Array(6).fill(0), u16(1), Array(16).fill(0), u16(3840), u16(2160), u32(0x480000), u32(0x480000), u32(0), u16(1), Array(32).fill(0), u16(24), u16(0xffff), ...children);
-const stsdEntry = (entry: Uint8Array): Any => (parse(boxBytes('stsd', [0, 0, 0, 0], u32(1), entry)).entries as Any[])[0]!;
+const stsdEntry = (entry: Uint8Array): Any => (parse(boxBytes('stsd', [0, 0, 0, 0], u32(1), entry)).boxes as Any[])[0]!;
 const childOf = (entry: Any, type: string): Any => (entry.boxes as Any[]).find((b) => b.type === type)!;
 
 test('Opus entry: dOps is now reached and decoded (was opaque before)', () => {
   const entry = stsdEntry(audioEntry('Opus', boxBytes('dOps', [0, 2, 0x01, 0x38, 0, 0, 0xbb, 0x80, 0, 0, 0])));
   assert.equal(childOf(entry, 'dOps').preSkip, 312);
-  assert.equal(entry.channelcount, 2);
+  assert.equal(entry.channelCount, 2);
   assert.equal(codecString(entry), 'opus');
 });
 

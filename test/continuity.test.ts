@@ -211,7 +211,7 @@ test('lane carries the codec string of the linked init track', () => {
   const trak = (initSeg.boxes[0] as unknown as { boxes: ParsedIsoBox[] }).boxes[0] as unknown as { boxes: ParsedIsoBox[] };
   trak.boxes[1] = box('mdia', {}, [
     box('mdhd', { timescale: 90000 }), box('hdlr', { handlerType: 'vide' }),
-    box('minf', {}, [box('stbl', {}, [box('stsd', { entries: [box('avc1', {}, [box('avcC', { avcProfileIndication: 0x64, profileCompatibility: 0, avcLevelIndication: 0x1f })])] })])]),
+    box('minf', {}, [box('stbl', {}, [box('stsd', {}, [box('avc1', {}, [box('avcC', { avcProfileIndication: 0x64, profileCompatibility: 0, avcLevelIndication: 0x1f })])])])]),
   ]);
   const [lane] = analyze([initSeg, media('https://a/v/1.m4s', 0)]);
   assert.equal(lane.codec, 'avc1.64001F');

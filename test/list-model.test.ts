@@ -4,9 +4,8 @@ import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
 import type { Lane } from '../src/continuity';
 import type { Segment } from '../src/capture';
 import { groupSegments, matches, metaOf } from '../src/list-model';
+import { box } from './box';
 
-const box = (type: string, fields: Record<string, unknown> = {}, boxes?: unknown[]): ParsedIsoBox =>
-  ({ type, ...fields, ...(boxes ? { boxes } : {}) }) as unknown as ParsedIsoBox;
 /** DASH 6.3.5.2-conformant fragment: moof-relative addressing, data offset, followed by its mdat. */
 const fragment = (withTfdt = true) => [
   box('moof', {}, [box('traf', {}, [box('tfhd', { trackId: 1, flags: 0x020000 }), ...(withTfdt ? [box('tfdt')] : []), box('trun', { flags: 1, samples: [] })])]),
@@ -82,7 +81,7 @@ test('matches: warn and enc terms; issues filter includes warnings', () => {
 });
 
 test('groupSegments carries the codec of init groups', () => {
-  const codecInit = seg('https://a/c/init.mp4', [box('moov', {}, [box('trak', {}, [box('mdia', {}, [box('minf', {}, [box('stbl', {}, [box('stsd', { entries: [box('mp4a', {}, [box('esds', { objectTypeIndication: 0x40, audioObjectType: 2 })])] })])])])])])]);
+  const codecInit = seg('https://a/c/init.mp4', [box('moov', {}, [box('trak', {}, [box('mdia', {}, [box('minf', {}, [box('stbl', {}, [box('stsd', {}, [box('mp4a', {}, [box('esds', { objectTypeIndication: 0x40, audioObjectType: 2 })])])])])])])])]);
   const groups = groupSegments([codecInit, m1], metaOf([codecInit, m1], []));
   assert.equal(groups[0].codec, 'mp4a.40.2');
   assert.equal(groups[1].codec, undefined);

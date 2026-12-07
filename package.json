@@ -12,7 +12,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@svta/cml-iso-bmff": "^1.0.5"
+    "@svta/cml-iso-bmff": "^2.1.0"
   },
   "devDependencies": {
     "@types/chrome": "^0.2.7",

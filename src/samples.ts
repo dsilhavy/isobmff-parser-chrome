@@ -1,5 +1,6 @@
-import type { ParsedIsoBox, TrackFragmentHeaderBox, TrackRunBox } from '@svta/cml-iso-bmff';
-import { childrenOf } from './boxes';
+import type { ParsedIsoBox, TrackFragmentHeaderBox, TrackRunBox, TrackRunSample } from '@svta/cml-iso-bmff';
+import { childrenOf, runSamples } from './boxes';
+import { extentOf } from './extent';
 import type { Segment } from './capture';
 import { groupLabel, trafSampleGroups, type SgpdBox } from './sample-groups';
 
@@ -136,9 +137,9 @@ export function trunSamples(
   const kids = childrenOf(traf);
   const tfhd = kids.find((b) => b.type === 'tfhd') as (TrackFragmentHeaderBox & ParsedIsoBox) | undefined;
   const tfdt = kids.find((b) => b.type === 'tfdt') as { baseMediaDecodeTime: number } | undefined;
-  const base = tfhd?.baseDataOffset ?? moof.view.byteOffset;
-  const dur = (s: TrackRunBox['samples'][number]) => s.sampleDuration ?? tfhd?.defaultSampleDuration ?? trex.duration;
-  const size = (s: TrackRunBox['samples'][number]) => s.sampleSize ?? tfhd?.defaultSampleSize ?? trex.size;
+  const base = tfhd?.baseDataOffset ?? extentOf(moof).offset;
+  const dur = (s: TrackRunSample) => s.sampleDuration ?? tfhd?.defaultSampleDuration ?? trex.duration;
+  const size = (s: TrackRunSample) => s.sampleSize ?? tfhd?.defaultSampleSize ?? trex.size;
 
   const groups = trafSampleGroups(traf, moovGroups);
   let first = 0; // index of the trun's first sample within the traf
@@ -147,15 +148,15 @@ export function trunSamples(
   for (const t of kids.filter((b) => b.type === 'trun') as (TrackRunBox & ParsedIsoBox)[]) {
     if (t.dataOffset !== undefined) pos = base + t.dataOffset;
     if (t !== trun) {
-      first += t.samples.length;
-      for (const s of t.samples) {
+      first += runSamples(t).length;
+      for (const s of runSamples(t)) {
         dts += dur(s) ?? 0;
         const sz = size(s);
         pos = pos === undefined || sz === undefined ? undefined : pos + sz;
       }
       continue;
     }
-    return t.samples.map((s, index) => {
+    return runSamples(t).map((s, index) => {
       const flags = s.sampleFlags ?? (index === 0 ? t.firstSampleFlags : undefined) ?? tfhd?.defaultSampleFlags ?? trex.flags;
       const d = dur(s);
       const sz = size(s);

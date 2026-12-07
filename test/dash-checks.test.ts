@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readIsoBoxes, type ParsedIsoBox } from '@svta/cml-iso-bmff';
+import { type ParsedIsoBox } from '@svta/cml-iso-bmff';
 import type { Segment } from '../src/capture';
 import { dashWarnings, isLastSegment } from '../src/dash-checks';
 import { matches, metaOf } from '../src/list-model';
-import { readerConfig } from '../src/readers';
+import { readBoxes } from '../src/readers';
+import { box } from './box';
 
-const box = (type: string, fields: Record<string, unknown> = {}, boxes?: unknown[]): ParsedIsoBox =>
-  ({ type, size: 8, ...fields, ...(boxes ? { boxes } : {}) }) as unknown as ParsedIsoBox;
 const seg = (boxes: ParsedIsoBox[], bytes = 0, error?: string): Segment => ({ url: 'https://a/v/seg_1.m4s', time: new Date(), bytes: new Uint8Array(bytes), boxes, error });
 const styp = (...brands: string[]) => box('styp', { majorBrand: 'msdh', compatibleBrands: brands });
 const traf = (tfhdFlags = 0x020000, trunFlags = 1) => box('traf', {}, [box('tfhd', { flags: tfhdFlags }), box('tfdt'), box('trun', { flags: trunFlags, samples: [] })]);
@@ -61,7 +60,7 @@ test('6.3.4: init needs ftyp and mvex, and empty sample tables (read from real b
   const full = [0, 0, 0, 0];
   const stbl = (n: number) =>
     b('stbl', b('stts', full, u32(n), ...Array(n).fill([...u32(1), ...u32(1)])), b('stsc', full, u32(n), ...Array(n).fill([...u32(1), ...u32(1), ...u32(1)])), b('stco', full, u32(n), ...Array(n).fill(u32(100))), b('stsz', full, u32(0), u32(n), ...Array(n).fill(u32(10))));
-  const init = (n: number, mvex: boolean) => readIsoBoxes(new Uint8Array([...b('ftyp', [...'iso6'].map((c) => c.charCodeAt(0)), u32(0)), ...b('moov', mvex ? b('mvex') : [], b('trak', b('mdia', b('minf', stbl(n)))))]), readerConfig) as unknown as ParsedIsoBox[];
+  const init = (n: number, mvex: boolean) => readBoxes(new Uint8Array([...b('ftyp', [...'iso6'].map((c) => c.charCodeAt(0)), u32(0)), ...b('moov', mvex ? b('mvex') : [], b('trak', b('mdia', b('minf', stbl(n)))))])) as unknown as ParsedIsoBox[];
   assert.deepEqual(dashWarnings(seg(init(0, true))), []);
   assert.deepEqual(dashWarnings(seg(init(2, false))), [
     "DASH 6.3.4: 'moov' without 'mvex' (no movie fragments announced)",

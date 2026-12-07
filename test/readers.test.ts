@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readIsoBoxes } from '@svta/cml-iso-bmff';
-import { readerConfig } from '../src/readers';
+import { readBoxes } from '../src/readers';
 
 /** Builds a box: 4-byte size, type, payload. */
 export function boxBytes(type: string, ...parts: (number[] | Uint8Array)[]): Uint8Array {
@@ -12,7 +11,7 @@ export function boxBytes(type: string, ...parts: (number[] | Uint8Array)[]): Uin
 const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const u16 = (n: number) => [(n >>> 8) & 255, n & 255];
 const full = (version: number, flags: number) => [version, ...u32(flags).slice(1)];
-const parse = (bytes: Uint8Array) => readIsoBoxes(bytes, readerConfig)[0] as unknown as Record<string, unknown>;
+const parse = (bytes: Uint8Array) => readBoxes(bytes)[0] as unknown as Record<string, unknown>;
 
 test('senc: 8-byte IVs with subsamples', () => {
   const b = parse(boxBytes('senc', full(0, 2), u32(1), [1, 2, 3, 4, 5, 6, 7, 8], u16(2), u16(10), u32(90), u16(5), u32(95)));
@@ -141,7 +140,7 @@ test('dOps: Opus specific box', () => {
 test('config boxes decode as children of a sample entry', () => {
   const avcC = boxBytes('avcC', [1, 0x64, 0x00, 0x1f, 0xff, 0xe0, 0, 0, 0xf8, 0]);
   const entry = boxBytes('avc1', Array(6).fill(0), u16(1), Array(16).fill(0), u16(1920), u16(1080), u32(0x480000), u32(0x480000), u32(0), u16(1), Array(32).fill(0), u16(24), u16(0xffff), avcC);
-  const stsd = readIsoBoxes(boxBytes('stsd', full(0, 0), u32(1), entry), readerConfig)[0] as unknown as { entries: { boxes: { type: string; avcProfileIndication?: number }[] }[] };
-  assert.equal(stsd.entries[0].boxes[0].type, 'avcC');
-  assert.equal(stsd.entries[0].boxes[0].avcProfileIndication, 0x64);
+  const stsd = readBoxes(boxBytes('stsd', full(0, 0), u32(1), entry))[0] as unknown as { boxes: { boxes: { type: string; avcProfileIndication?: number }[] }[] };
+  assert.equal(stsd.boxes[0].boxes[0].type, 'avcC');
+  assert.equal(stsd.boxes[0].boxes[0].avcProfileIndication, 0x64);
 });

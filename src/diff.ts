@@ -1,8 +1,8 @@
 import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
-import { childrenOf } from './boxes';
+import { childrenOf, isRawBox } from './boxes';
 import { formatValue } from './format';
 
-const SKIP = new Set(['type', 'size', 'view', 'boxes', 'largesize', 'usertype', 'entries']);
+const SKIP = new Set(['type', 'boxes', 'headerSize']);
 
 /** Leaf fields of a box tree keyed by path, e.g. `moov/trak[1]/mdia/mdhd.timescale`; first sibling of a type has no index. */
 export function flatten(boxes: ParsedIsoBox[], prefix = ''): Map<string, string> {
@@ -13,7 +13,7 @@ export function flatten(boxes: ParsedIsoBox[], prefix = ''): Map<string, string>
     seen.set(box.type, n + 1);
     const path = `${prefix}${box.type}${n ? `[${n}]` : ''}`;
     for (const [k, v] of Object.entries(box)) {
-      if (SKIP.has(k) || v === undefined || (k === 'entries' && box.type === 'stsd')) continue;
+      if (SKIP.has(k) || v === undefined || (k === 'bytes' && isRawBox(box))) continue;
       out.set(`${path}.${k}`, formatValue(v));
     }
     for (const [k, v] of flatten(childrenOf(box), `${path}/`)) out.set(k, v);

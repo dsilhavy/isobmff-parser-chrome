@@ -28,6 +28,9 @@ All notable changes to this project are documented here. Versions follow [Semant
 
 - Renamed from "ISOBMFF Box Inspector" to **Media Stream Inspector**; the DevTools tab has the same name, and saved archives are named `media-stream-capture-<time>.zip`
 - Opus and FLAC codec strings are now `opus` and `flac` (as their ISOBMFF bindings specify) instead of the sample entry type
+- Boxes are parsed with `@svta/cml-iso-bmff` 2.1.0. Field names follow the library (`channelCount`, `sampleRate`, `horizResolution`, …), `reserved` fields are gone, `matrix`, `rate` and `volume` show their decoded values, and `sidx` references their decoded fields
+- A box whose reader fails stays undecoded, with the error in the fields pane; the rest of the segment is still parsed
+- The init diff also compares table entries (`elst`, `stts`, `sgpd`, `sbgp`, …)
 - Segments are cleared when the page navigates or reloads; tick **Preserve log** to keep them
 - Response bodies are only fetched for requests that can be a segment (not for images, fonts, scripts, stylesheets, documents or textual MIME types)
 - The EME poll slows down while the page has no hook and stops while the panel is hidden

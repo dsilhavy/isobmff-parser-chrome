@@ -1,7 +1,8 @@
-import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
+import type { ParsedIsoBox, TrackRunBox } from '@svta/cml-iso-bmff';
 import type { Segment } from '../capture';
 import { boxName } from '../box-names';
-import { childrenOf } from '../boxes';
+import { childrenOf, runSamples } from '../boxes';
+import { extentOf } from '../extent';
 import { codecString, drmSystemName } from '../codecs';
 import { basename, el } from './util';
 
@@ -24,9 +25,9 @@ let bound = false;
 
 function desc(box: ParsedIsoBox): string {
   const name = boxName(box.type) ?? '';
-  const b = box as { samples?: unknown[]; systemId?: number[]; ivSize?: number; entries?: unknown[] };
-  const n = b.samples?.length;
-  if (box.type === 'stsd') return `${name} · ${b.entries?.length ?? 0} entr${b.entries?.length === 1 ? 'y' : 'ies'}`;
+  const b = box as { samples?: unknown[]; systemId?: Uint8Array; ivSize?: number; boxes?: unknown[] };
+  const n = box.type === 'trun' ? runSamples(box as TrackRunBox).length : b.samples?.length;
+  if (box.type === 'stsd') return `${name} · ${b.boxes?.length ?? 0} entr${b.boxes?.length === 1 ? 'y' : 'ies'}`;
   const codec = codecString(box);
   if (codec) return `${name} · ${codec}`;
   if (box.type === 'trun' && n !== undefined) return `${name} · ${n} sample${n === 1 ? '' : 's'}`;
@@ -51,7 +52,7 @@ function row(box: ParsedIsoBox, depth: number, selected: boolean): HTMLElement {
     el('span', 'tree-caret', kids.length ? (collapsed.has(box) ? '▶' : '▼') : ''),
     el('span', 'tree-type', box.type),
     el('span', 'tree-desc', desc(box)),
-    el('span', 'tree-size', box.size.toLocaleString()),
+    el('span', 'tree-size', extentOf(box).size.toLocaleString()),
   );
   return r;
 }

@@ -1,6 +1,7 @@
-import type { IsoBoxReadView, ParsedIsoBox } from '@svta/cml-iso-bmff';
-import { childrenOf } from './boxes';
+import { readBytes, readFourCc, readUint32, type IsoBoxReadCursor, type ParsedIsoBox, type TrackRunBox } from '@svta/cml-iso-bmff';
+import { childrenOf, runSamples } from './boxes';
 import { hexUuid, toHex } from './eme/bytes';
+import { fullBox, left } from './cursor';
 
 /**
  * Sample groups (ISO/IEC 14496-12 8.9): SampleGroupDescriptionBox 'sgpd' with decoded entries for the
@@ -66,29 +67,29 @@ export function decodeGroupEntry(groupingType: string, d: Uint8Array): GroupEntr
   return { length: d.length, data: toHex(d) };
 }
 
-export function readSgpd(view: IsoBoxReadView): Omit<SgpdBox, 'type'> {
-  const { version, flags } = view.readFullBox();
-  const groupingType = view.readString(4);
-  const defaultLength = version >= 1 ? view.readUint(4) : undefined;
-  const defaultGroupDescriptionIndex = version >= 2 ? view.readUint(4) : undefined;
-  const entryCount = view.readUint(4);
+export function readSgpd(c: IsoBoxReadCursor): Omit<SgpdBox, 'type'> {
+  const { version, flags } = fullBox(c);
+  const groupingType = readFourCc(c);
+  const defaultLength = version >= 1 ? readUint32(c) : undefined;
+  const defaultGroupDescriptionIndex = version >= 2 ? readUint32(c) : undefined;
+  const entryCount = readUint32(c);
   const entries: GroupEntry[] = [];
-  for (let i = 0; i < entryCount && view.bytesRemaining > 0; i++) {
-    let length = version >= 1 ? defaultLength || view.readUint(4) : FIXED_SIZE[groupingType];
+  for (let i = 0; i < entryCount && left(c) > 0; i++) {
+    let length = version >= 1 ? defaultLength || readUint32(c) : FIXED_SIZE[groupingType];
     // ponytail: v0 of a type without a fixed size (e.g. seig with a constant IV) takes the rest as one entry
-    if (length === undefined) length = view.bytesRemaining;
-    entries.push(decodeGroupEntry(groupingType, view.readData(Math.min(length, view.bytesRemaining))));
+    if (length === undefined) length = left(c);
+    entries.push(decodeGroupEntry(groupingType, readBytes(c, Math.min(length, left(c)))));
   }
   return { version, flags, groupingType, defaultLength, defaultGroupDescriptionIndex, entryCount, entries };
 }
 
-export function readSbgp(view: IsoBoxReadView): Omit<SbgpBox, 'type'> {
-  const { version, flags } = view.readFullBox();
-  const groupingType = view.readString(4);
-  const groupingTypeParameter = version === 1 ? view.readUint(4) : undefined;
-  const entryCount = view.readUint(4);
+export function readSbgp(c: IsoBoxReadCursor): Omit<SbgpBox, 'type'> {
+  const { version, flags } = fullBox(c);
+  const groupingType = readFourCc(c);
+  const groupingTypeParameter = version === 1 ? readUint32(c) : undefined;
+  const entryCount = readUint32(c);
   const entries: SbgpBox['entries'] = [];
-  for (let i = 0; i < entryCount && view.bytesRemaining >= 8; i++) entries.push({ sampleCount: view.readUint(4), groupDescriptionIndex: view.readUint(4) });
+  for (let i = 0; i < entryCount && left(c) >= 8; i++) entries.push({ sampleCount: readUint32(c), groupDescriptionIndex: readUint32(c) });
   return { version, flags, groupingType, groupingTypeParameter, entryCount, entries };
 }
 
@@ -125,7 +126,7 @@ export interface SampleGroup {
 export function trafSampleGroups(traf: ParsedIsoBox, moovGroups: SgpdBox[] = []): SampleGroup[][] {
   const kids = childrenOf(traf);
   const local = byType<SgpdBox>(kids, 'sgpd');
-  const total = kids.filter((b) => b.type === 'trun').reduce((n, t) => n + ((t as unknown as { samples: unknown[] }).samples?.length ?? 0), 0);
+  const total = kids.filter((b) => b.type === 'trun').reduce((n, t) => n + runSamples(t as TrackRunBox).length, 0);
   const out: SampleGroup[][] = Array.from({ length: total }, () => []);
   const resolve = (type: string, index: number): GroupEntry | undefined => {
     if (index > LOCAL) return local.find((g) => g.groupingType === type)?.entries[index - LOCAL - 1];
@@ -176,7 +177,7 @@ export function groupLabel(g: SampleGroup): string {
 export function trafGroupWarnings(traf: ParsedIsoBox): string[] {
   const kids = childrenOf(traf);
   const local = byType<SgpdBox>(kids, 'sgpd');
-  const total = kids.filter((b) => b.type === 'trun').reduce((n, t) => n + ((t as unknown as { samples: unknown[] }).samples?.length ?? 0), 0);
+  const total = kids.filter((b) => b.type === 'trun').reduce((n, t) => n + runSamples(t as TrackRunBox).length, 0);
   const out: string[] = [];
   for (const sbgp of byType<SbgpBox>(kids, 'sbgp')) {
     const t = sbgp.groupingType;

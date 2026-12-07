@@ -1,7 +1,8 @@
-import { readIsoBoxes, type ParsedIsoBox, type ProtectionSystemSpecificHeaderBox } from '@svta/cml-iso-bmff';
+import type { ParsedIsoBox, ProtectionSystemSpecificHeaderBox } from '@svta/cml-iso-bmff';
 import { childrenOf } from '../../boxes';
 import { drmSystemName, kidsOf } from '../../codecs';
-import { readerConfig } from '../../readers';
+import { extentOf } from '../../extent';
+import { readBoxes } from '../../readers';
 import { b64ToBytes, hexUuid, kidString, toHex, utf8 } from '../bytes';
 import type { ParseResult, PNode } from '../types';
 import { parseSkd } from './fairplay';
@@ -27,11 +28,11 @@ function boxNodes(boxes: ParsedIsoBox[]): PNode[] {
   return boxes.map((b) => {
     if (b.type === 'pssh') return psshNode(b as unknown as ProtectionSystemSpecificHeaderBox);
     if (b.type === 'tenc') {
-      const kid = hexUuid((b as unknown as { defaultKid: number[] }).defaultKid);
+      const kid = hexUuid((b as unknown as { defaultKid: Uint8Array }).defaultKid);
       return { label: 'tenc', value: kid, kid };
     }
     const kids = childrenOf(b);
-    return { label: b.type, value: `${b.size} B`, children: kids.length ? boxNodes(kids) : undefined };
+    return { label: b.type, value: `${extentOf(b).size} B`, children: kids.length ? boxNodes(kids) : undefined };
   });
 }
 
@@ -40,7 +41,7 @@ export function parseInitData(type: string | undefined, bytes: Uint8Array): Pars
   const t = (type ?? '').toLowerCase();
   if (t === 'cenc' || t === 'sinf') {
     try {
-      const boxes = readIsoBoxes(bytes, readerConfig);
+      const boxes = readBoxes(bytes);
       const systems = boxes.filter((b) => b.type === 'pssh').map((b) => drmSystemName((b as unknown as ProtectionSystemSpecificHeaderBox).systemId) ?? '?');
       return { title: t === 'cenc' ? `cenc init data · ${systems.length} pssh (${systems.join(', ') || 'none'})` : 'sinf init data', nodes: boxNodes(boxes), warnings: [] };
     } catch (e) {

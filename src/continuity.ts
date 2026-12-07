@@ -1,5 +1,6 @@
 import { filterIsoBoxes, findIsoBox, isIsoBoxType, type IsoBoxMap } from '@svta/cml-iso-bmff';
 import type { Segment } from './capture';
+import { runSamples } from './boxes';
 import { trackCodec } from './codecs';
 
 export interface Chunk {
@@ -109,7 +110,7 @@ function samplesOf(trafs: unknown[], trex: TrackInfo): Samples {
   for (const traf of trafs) {
     const tfhd = find([traf], 'tfhd');
     for (const trun of all([traf], 'trun')) {
-      trun.samples.forEach((sample, i) => {
+      runSamples(trun).forEach((sample, i) => {
         const d = sample.sampleDuration ?? tfhd?.defaultSampleDuration ?? trex.trexDefaultDuration;
         const flags = sample.sampleFlags ?? (i === 0 ? trun.firstSampleFlags : undefined) ?? tfhd?.defaultSampleFlags ?? trex.trexDefaultFlags;
         if (flags === undefined) sync = undefined;

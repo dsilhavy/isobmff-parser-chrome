@@ -1,5 +1,5 @@
-import { readIsoBoxes, type ParsedIsoBox } from '@svta/cml-iso-bmff';
-import { readerConfig } from './readers';
+import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
+import { readBoxes } from './readers';
 import type { RawSegment } from './bridge';
 
 export interface Segment {
@@ -14,7 +14,7 @@ export interface Segment {
 export function parseSegment(raw: RawSegment): Segment {
   const segment: Segment = { url: raw.url, time: new Date(raw.time), bytes: raw.bytes, boxes: [] };
   try {
-    segment.boxes = readIsoBoxes(raw.bytes, readerConfig);
+    segment.boxes = readBoxes(raw.bytes);
   } catch (e) {
     segment.error = e instanceof Error ? e.message : String(e);
   }

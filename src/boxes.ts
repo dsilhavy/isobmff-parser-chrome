@@ -1,9 +1,15 @@
-import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
+import type { IsoRawBox, ParsedIsoBox, TrackRunBox, TrackRunSample } from '@svta/cml-iso-bmff';
 
-/** Child boxes: `boxes` of containers, `entries` of stsd (sample entries). */
+/** A box with no reader: its type and its bytes (`readIsoBoxes` result, or a box whose reader failed). */
+export const isRawBox = (box: ParsedIsoBox): box is IsoRawBox => 'headerSize' in box && (box as { bytes?: unknown }).bytes instanceof Uint8Array;
+
+/** Samples of a trun: one empty sample per count when the trun has no per-sample fields (all from defaults). */
+export const runSamples = (trun: TrackRunBox): TrackRunSample[] => trun.samples ?? Array.from({ length: trun.sampleCount }, () => ({}));
+
+/** Child boxes: `boxes` of containers, of sample entries and of stsd/dref. */
 export const childrenOf = (box: ParsedIsoBox): ParsedIsoBox[] => {
-  const b = box as { boxes?: ParsedIsoBox[]; entries?: unknown[] };
-  return b.boxes ?? (box.type === 'stsd' ? (b.entries as ParsedIsoBox[]) : undefined) ?? [];
+  const b = box as { boxes?: ParsedIsoBox[] };
+  return b.boxes ?? [];
 };
 
 /** Depth-first search for the first box of `type`. */
