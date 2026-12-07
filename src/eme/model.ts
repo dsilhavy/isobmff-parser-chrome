@@ -90,7 +90,7 @@ export function segmentKids(segments: { url: string; boxes: ParsedIsoBox[] }[]):
   const walk = (boxes: ParsedIsoBox[], url: string) => {
     for (const b of boxes) {
       if (b.type === 'tenc') {
-        const k = (b as unknown as { defaultKid?: number[] }).defaultKid;
+        const k = (b as unknown as { defaultKid?: Uint8Array }).defaultKid;
         if (k && k.some((x) => x)) out.push({ kid: hexUuid(k), source: 'tenc', url });
       } else if (b.type === 'pssh') {
         for (const kid of kidsOf(b as unknown as ProtectionSystemSpecificHeaderBox)) out.push({ kid, source: 'pssh', url });

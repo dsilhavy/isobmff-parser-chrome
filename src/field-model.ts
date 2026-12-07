@@ -1,5 +1,6 @@
 import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
 import { drmSystemName, hexUuid } from './codecs';
+import { extentOf } from './extent';
 
 export interface FieldRange {
   key: string;
@@ -72,8 +73,9 @@ function typeOf(key: string, size: number): string {
 
 /** Byte ranges of the header and the decoded fields of `box`, relative to its first byte. */
 export function fieldOffsets(box: ParsedIsoBox): FieldRange[] {
-  const b = box as unknown as Fields & { largesize?: number; usertype?: unknown };
-  const total = b.largesize ?? box.size;
+  const b = box as unknown as Fields;
+  const { size: total, headerSize } = extentOf(box);
+  const uuid = box.type === 'uuid';
   const out: FieldRange[] = [];
   let pos = 0;
   const push = (key: string, size: number) => {
@@ -84,8 +86,8 @@ export function fieldOffsets(box: ParsedIsoBox): FieldRange[] {
   };
   push('size', 4);
   push('type', 4);
-  if (b.largesize !== undefined) push('largesize', 8);
-  if (b.usertype !== undefined) push('usertype', 16);
+  if (headerSize - (uuid ? 16 : 0) === 16) push('largesize', 8);
+  if (uuid) push('usertype', 16);
   if (typeof b.version === 'number' && typeof b.flags === 'number') {
     push('version', 1);
     push('flags', 3);
@@ -151,12 +153,23 @@ const NAMED: Record<string, (n: number) => string | undefined> = {
   whitePointY: (n) => `y = ${(n * 0.00002).toFixed(4)}`,
 };
 
+/** Bytes of an id field: a `Uint8Array`, a list of them (pssh `kid`), or a list of byte values. */
+const idBytes = (v: unknown): number[] | undefined =>
+  v instanceof Uint8Array
+    ? [...v]
+    : Array.isArray(v) && v.every((x) => x instanceof Uint8Array)
+      ? v.flatMap((x: Uint8Array) => [...x])
+      : Array.isArray(v) && v.every((x) => typeof x === 'number')
+        ? v
+        : undefined;
+
 /** Muted annotation after a raw value: seconds for time fields, hex for flags, names/UUIDs for DRM ids, code point names. */
 export function derived(key: string, value: unknown, timescale: number | undefined): string | undefined {
-  if (Array.isArray(value) && value.length && value.length % 16 === 0 && (key === 'systemId' || UUID_KEYS.has(key))) {
+  const id = key === 'systemId' || UUID_KEYS.has(key) ? idBytes(value) : undefined;
+  if (id?.length && id.length % 16 === 0) {
     const uuids: string[] = [];
-    for (let i = 0; i < value.length; i += 16) uuids.push(hexUuid(value.slice(i, i + 16)));
-    const name = key === 'systemId' ? drmSystemName(value) : undefined;
+    for (let i = 0; i < id.length; i += 16) uuids.push(hexUuid(id.slice(i, i + 16)));
+    const name = key === 'systemId' ? drmSystemName(id) : undefined;
     return name ? `${name} · ${uuids[0]}` : uuids.join(', ');
   }
   if (typeof value !== 'number') return undefined;

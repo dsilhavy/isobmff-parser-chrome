@@ -3,9 +3,8 @@ import assert from 'node:assert/strict';
 import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
 import type { Segment } from '../src/capture';
 import { warningsOf } from '../src/checks';
+import { box } from './box';
 
-const box = (type: string, fields: Record<string, unknown> = {}, boxes?: unknown[]): ParsedIsoBox =>
-  ({ type, size: 8, ...fields, ...(boxes ? { boxes } : {}) }) as unknown as ParsedIsoBox;
 const seg = (boxes: ParsedIsoBox[], error?: string): Segment => ({ url: 'https://a/1.m4s', time: new Date(), bytes: new Uint8Array(), boxes, error });
 
 const moof = (sizes: (number | undefined)[], tfhdDefault?: number, withTfdt = true) =>
@@ -40,7 +39,7 @@ test('missing tfdt and parse errors are listed, error first', () => {
 });
 
 test('init: sample entries without a derivable codec string are reported', () => {
-  const stsd = (entry: ParsedIsoBox) => box('moov', {}, [box('mvex'), box('trak', {}, [box('mdia', {}, [box('minf', {}, [box('stbl', {}, [box('stsd', { entries: [entry] })])])])])]);
+  const stsd = (entry: ParsedIsoBox) => box('moov', {}, [box('mvex'), box('trak', {}, [box('mdia', {}, [box('minf', {}, [box('stbl', {}, [box('stsd', {}, [entry])])])])])]);
   assert.deepEqual(warningsOf(seg([box('ftyp'), stsd(box('dvh1', {}, [box('dvcC')]))])), ["no codec string for sample entry 'dvh1'"]);
   assert.deepEqual(warningsOf(seg([box('ftyp'), stsd(box('avc1', {}, [box('avcC', { avcProfileIndication: 66, profileCompatibility: 0, avcLevelIndication: 30 })]))])), []);
 });

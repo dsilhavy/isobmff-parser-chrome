@@ -5,6 +5,8 @@ import type { Segment } from './capture';
 import { codecString } from './codecs';
 import { trafGroupWarnings } from './sample-groups';
 import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
+import { runSamples } from './boxes';
+import { extentOf } from './extent';
 
 const find = <T extends keyof IsoBoxMap>(boxes: Iterable<unknown>, type: T): IsoBoxMap[T] | null =>
   findIsoBox(boxes, (b): b is IsoBoxMap[T] => isIsoBoxType(type, b));
@@ -17,7 +19,7 @@ function sampleBytes(moof: unknown): number | undefined {
   for (const traf of all([moof], 'traf')) {
     const tfhd = find([traf], 'tfhd');
     for (const trun of all([traf], 'trun')) {
-      for (const s of trun.samples) {
+      for (const s of runSamples(trun)) {
         const size = s.sampleSize ?? tfhd?.defaultSampleSize;
         if (size === undefined) return undefined;
         total += size;
@@ -43,11 +45,11 @@ function check(segment: Segment): Issue[] {
   const out: Issue[] = [];
   if (segment.error) out.push({ id: 'segment.parse', severity: 'error', message: 'Segment could not be parsed', detail: segment.error, summary: `parse error: ${segment.error}` });
   for (const stsd of all(segment.boxes, 'stsd')) {
-    for (const entry of (stsd.entries ?? []) as { type: string }[]) {
+    for (const entry of stsd.boxes) {
       if (codecString(entry) === undefined) out.push({ id: 'segment.codec-string', severity: 'info', message: 'No codec string can be derived for a sample entry', detail: `sample entry '${entry.type}'`, summary: `no codec string for sample entry '${entry.type}'`, box: 'stsd' });
     }
   }
-  const top = segment.boxes as { type: string; size: number; largesize?: number }[];
+  const top = segment.boxes;
   top.forEach((b, i) => {
     if (b.type !== 'moof') return;
     for (const traf of all([b], 'traf')) {
@@ -68,7 +70,8 @@ function check(segment: Segment): Issue[] {
     }
     const next = top[i + 1];
     if (next?.type !== 'mdat') return;
-    const payload = next.largesize !== undefined ? next.largesize - 16 : next.size - 8;
+    const { size, headerSize } = extentOf(next);
+    const payload = size - headerSize;
     const sum = sampleBytes(b);
     if (sum !== undefined && sum !== payload) {
       out.push({ id: 'segment.mdat-size', severity: 'warning', message: "mdat size differs from the sum of the 'trun' sample sizes", detail: `mdat ${payload.toLocaleString('en')} B, trun samples sum to ${sum.toLocaleString('en')} B (${Math.abs(payload - sum).toLocaleString('en')} B ${payload > sum ? 'unreferenced' : 'missing'})`, summary: `mdat ${payload.toLocaleString('en')} B, trun samples sum to ${sum.toLocaleString('en')} B`, box: 'trun' });

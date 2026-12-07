@@ -16,17 +16,17 @@ const DRM_SYSTEMS: Record<string, string> = {
 export const drmSystemName = (systemId: ArrayLike<number>): string | undefined => DRM_SYSTEMS[hexUuid(systemId)];
 
 /** Widevine PSSH data is a protobuf; key_ids is field 2, 16 bytes each. */
-const widevineKids = (data: number[]): string[] =>
-  (decodeProto(new Uint8Array(data)) ?? []).flatMap((f) => (f.no === 2 && f.value instanceof Uint8Array && f.value.length === 16 ? [hexUuid(f.value)] : []));
+const widevineKids = (data: Uint8Array): string[] =>
+  (decodeProto(data) ?? []).flatMap((f) => (f.no === 2 && f.value instanceof Uint8Array && f.value.length === 16 ? [hexUuid(f.value)] : []));
 
 /** PlayReady Object: 10-byte header, then UTF-16LE WRMHEADER XML with base64 KIDs in GUID byte order. */
-const playReadyKids = (data: number[]): string[] => wrmHeaderKids(new TextDecoder('utf-16le').decode(new Uint8Array(data.slice(10))));
+const playReadyKids = (data: Uint8Array): string[] => wrmHeaderKids(new TextDecoder('utf-16le').decode(data.subarray(10)));
 
 /** Key IDs named by a pssh: v1 kid list plus those in Widevine/PlayReady payloads, de-duplicated. */
 // ponytail: Widevine + PlayReady payloads only
 export function kidsOf(pssh: ProtectionSystemSpecificHeaderBox): string[] {
   const out: string[] = [];
-  for (let i = 0; i + 16 <= pssh.kid.length; i += 16) out.push(hexUuid(pssh.kid.slice(i, i + 16)));
+  for (const kid of pssh.kid) out.push(hexUuid(kid));
   const system = drmSystemName(pssh.systemId);
   if (system === 'Widevine') out.push(...widevineKids(pssh.data));
   if (system === 'PlayReady') out.push(...playReadyKids(pssh.data));
@@ -137,6 +137,6 @@ export function codecString(entry: { type: string }): string | undefined {
 /** Codec string of the first stsd entry under `trak`. */
 export function trackCodec(trak: unknown): string | undefined {
   const stsd = child(child(child(child(trak, 'mdia'), 'minf'), 'stbl'), 'stsd');
-  const entry = (stsd?.entries as ParsedIsoBox[] | undefined)?.[0];
+  const entry = kids(stsd)[0];
   return entry && codecString(entry);
 }

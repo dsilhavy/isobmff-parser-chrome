@@ -9,6 +9,7 @@ import { renderTimeline } from './render/timeline';
 import { renderDiff } from './render/diff';
 import { diff } from './diff';
 import { findBox, pathTo } from './boxes';
+import { extentOf } from './extent';
 import { av1ReducedStill, trunSamples, type Codec, type SampleInfo } from './samples';
 import { analyze, type Lane } from './continuity';
 import { eventsOf } from './timeline-model';
@@ -143,7 +144,8 @@ function selectBox(segment: Segment, box: ParsedIsoBox): void {
   renderTree(treeEl, segment, box, (b) => selectBox(segment, b), diffCandidates(segment), (other) => showDiff(segment, other));
   const ranges = fieldOffsets(box);
   renderFields(fieldsEl, box, timescaleFor(segment, box), ranges, box.type === 'trun' ? samplesFor(segment, box) : undefined);
-  renderHex(hexEl, segment.bytes, box.view.byteOffset, box.size, ranges);
+  const { offset, size } = extentOf(box);
+  renderHex(hexEl, segment.bytes, offset, size, ranges);
 }
 
 function refresh(): void {

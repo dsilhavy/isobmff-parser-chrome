@@ -1,7 +1,9 @@
 import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
 import type { ProtectionSystemSpecificHeaderBox } from '@svta/cml-iso-bmff';
 import { boxName } from '../box-names';
+import { isRawBox } from '../boxes';
 import { codecString, kidsOf } from '../codecs';
+import { extentOf } from '../extent';
 import { derived, type FieldRange } from '../field-model';
 import { formatValue } from '../format';
 import { FRAME_TYPE_HELP, frameType, sampleStats, type SampleInfo } from '../samples';
@@ -9,7 +11,7 @@ import { groupDigits } from '../timeline-model';
 import { hoverField } from './hex';
 import { el } from './util';
 
-const HIDDEN_KEYS = new Set(['type', 'size', 'view', 'boxes', 'largesize', 'usertype']);
+const HIDDEN_KEYS = new Set(['type', 'boxes', 'headerSize']);
 const SAMPLE_ROW_CAP = 50;
 
 /** Array of uniform objects (e.g. trun samples) rendered as its own table. */
@@ -100,8 +102,7 @@ function renderSamples(samples: SampleInfo[], timescale: number | undefined): Do
 export function renderFields(container: HTMLElement, box: ParsedIsoBox, timescale: number | undefined, ranges: FieldRange[], samples?: SampleInfo[]): void {
   container.replaceChildren();
   const b = box as unknown as Record<string, unknown>;
-  const offset = box.view.byteOffset;
-  const total = (b.largesize as number | undefined) ?? box.size;
+  const { offset, size: total, error } = extentOf(box);
 
   const head = el('div', 'pane-head fields-head');
   head.append(el('span', 'fields-type', box.type), el('span', 'fields-name', boxName(box.type) ?? ''));
@@ -117,7 +118,8 @@ export function renderFields(container: HTMLElement, box: ParsedIsoBox, timescal
 
   const codec = codecString(box);
   if (codec) head.insertBefore(el('span', 'fields-codec', codec), head.querySelector('.fields-pos'));
-  const entries = Object.entries(b).filter(([k, v]) => !HIDDEN_KEYS.has(k) && v !== undefined && !(k === 'entries' && box.type === 'stsd'));
+  if (error) container.appendChild(el('div', 'fields-note', `Not decoded, the reader failed: ${error}`));
+  const entries = Object.entries(b).filter(([k, v]) => !HIDDEN_KEYS.has(k) && v !== undefined && !(k === 'bytes' && isRawBox(box)));
   const scalar = entries.filter(([, v]) => !isObjectArray(v));
   const tables = entries.filter(([, v]) => isObjectArray(v));
   const content = el('div', 'fields-content');
@@ -152,5 +154,7 @@ export function renderFields(container: HTMLElement, box: ParsedIsoBox, timescal
     if (samples && key === 'samples') content.appendChild(renderSamples(samples, timescale));
     else content.appendChild(renderObjectArray(key, value as Record<string, unknown>[], timescale));
   }
+  // a trun with no per-sample fields has only sampleCount: its samples come from the defaults
+  if (samples?.length && !('samples' in b && b.samples)) content.appendChild(renderSamples(samples, timescale));
   container.appendChild(content);
 }

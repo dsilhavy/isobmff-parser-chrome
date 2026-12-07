@@ -1,24 +1,41 @@
 import {
-  defaultReaderConfig,
-  type IsoBoxReadView,
-  type IsoBoxReadViewConfig,
-  type SampleAuxiliaryInformationOffsetsBox,
-  type SampleAuxiliaryInformationSizesBox,
-  type SampleEncryptionBox,
+  CONTAINERS,
+  createDefaultReaderConfig,
+  readBytes,
+  readChildBoxes,
+  readFourCc,
+  readInt16,
+  readIsoBoxes,
+  readUint16,
+  readUint24,
+  readUint32,
+  readUint8,
+  readWideUint,
+  type IsoBoxReadConfig,
+  type IsoBoxReadCursor,
+  type IsoBoxReaderMap,
+  type ParsedIsoBox,
 } from '@svta/cml-iso-bmff';
-import { mediaReaders } from './readers-media';
+import { childrenOf } from './boxes';
+import { fullBox, left, rest } from './cursor';
+import { trackRawBoxes, trackReaders } from './extent';
+import { mediaEntryReaders, mediaReaders } from './readers-media';
 import { readSbgp, readSgpd } from './sample-groups';
 
-type Body<T> = Omit<T, 'type'>;
-type Aux<T> = Omit<Body<T>, 'auxInfoType'> & { auxInfoType?: string }; // library types it as number; the fourcc reads better
-const fourcc = (view: IsoBoxReadView) => view.readString(4);
+type Cursor = IsoBoxReadCursor;
+const fourcc = readFourCc;
+
+/** Sample Encryption Box (ISO/IEC 23001-7 7.2): types of the library 1.x, which 2.x no longer exports. */
+interface SampleEncryptionBox {
+  samples: { initializationVector?: Uint8Array; subsampleEncryption?: { bytesOfClearData: number; bytesOfProtectedData: number }[] }[];
+}
 
 /** Sample Encryption Box (ISO/IEC 23001-7 7.2). IV size is not in the box; the first of 8/16/0 that consumes it exactly wins. */
-// ponytail: IV size guessed by exact fit; wire tenc.defaultIvSize through if a stream defeats the heuristic
-function readSenc(view: IsoBoxReadView): Body<SampleEncryptionBox> & { ivSize: number } {
-  const { version, flags } = view.readFullBox();
-  const sampleCount = view.readUint(4);
-  const data = view.readData(view.bytesRemaining);
+// ponytail: IV size guessed by exact fit; wire tenc.defaultPerSampleIvSize through if a stream defeats the heuristic
+function readSenc(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const sampleCount = readUint32(c);
+  const data = rest(c);
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const attempt = (ivSize: number) => {
     let pos = 0;
@@ -48,67 +65,67 @@ function readSenc(view: IsoBoxReadView): Body<SampleEncryptionBox> & { ivSize: n
   return { version, flags, sampleCount, ivSize: NaN, samples: [] };
 }
 
-function readSaiz(view: IsoBoxReadView): Aux<SampleAuxiliaryInformationSizesBox> {
-  const { version, flags } = view.readFullBox();
-  const aux = flags & 1 ? { auxInfoType: fourcc(view), auxInfoTypeParameter: view.readUint(4) } : {};
-  const defaultSampleInfoSize = view.readUint(1);
-  const sampleCount = view.readUint(4);
-  const sizes = defaultSampleInfoSize === 0 ? { sampleInfoSize: [...view.readData(sampleCount)] } : {};
+function readSaiz(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const aux = flags & 1 ? { auxInfoType: fourcc(c), auxInfoTypeParameter: readUint32(c) } : {};
+  const defaultSampleInfoSize = readUint8(c);
+  const sampleCount = readUint32(c);
+  const sizes = defaultSampleInfoSize === 0 ? { sampleInfoSize: [...readBytes(c, sampleCount)] } : {};
   return { version, flags, ...aux, defaultSampleInfoSize, sampleCount, ...sizes };
 }
 
-function readSaio(view: IsoBoxReadView): Aux<SampleAuxiliaryInformationOffsetsBox> {
-  const { version, flags } = view.readFullBox();
-  const aux = flags & 1 ? { auxInfoType: fourcc(view), auxInfoTypeParameter: view.readUint(4) } : {};
-  const entryCount = view.readUint(4);
+function readSaio(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const aux = flags & 1 ? { auxInfoType: fourcc(c), auxInfoTypeParameter: readUint32(c) } : {};
+  const entryCount = readUint32(c);
   const offset: number[] = [];
-  for (let i = 0; i < entryCount; i++) offset.push(view.readUint(version === 1 ? 8 : 4));
+  for (let i = 0; i < entryCount; i++) offset.push(readWideUint(c, version === 1 ? 8 : 4));
   return { version, flags, ...aux, entryCount, offset };
 }
 
 // ---------- codec configuration records ----------
 
-const nalus = (view: IsoBoxReadView, count: number): Uint8Array[] => {
+const nalus = (c: Cursor, count: number): Uint8Array[] => {
   const out: Uint8Array[] = [];
-  for (let i = 0; i < count; i++) out.push(view.readData(view.readUint(2)));
+  for (let i = 0; i < count; i++) out.push(readBytes(c, readUint16(c)));
   return out;
 };
 
 /** ISO/IEC 14496-15 5.3.3.1 AVCDecoderConfigurationRecord */
-function readAvcC(view: IsoBoxReadView) {
-  const configurationVersion = view.readUint(1);
-  const avcProfileIndication = view.readUint(1);
-  const profileCompatibility = view.readUint(1);
-  const avcLevelIndication = view.readUint(1);
-  const lengthSizeMinusOne = view.readUint(1) & 3;
-  const sps = nalus(view, view.readUint(1) & 31);
-  const pps = nalus(view, view.readUint(1));
+function readAvcC(c: Cursor) {
+  const configurationVersion = readUint8(c);
+  const avcProfileIndication = readUint8(c);
+  const profileCompatibility = readUint8(c);
+  const avcLevelIndication = readUint8(c);
+  const lengthSizeMinusOne = readUint8(c) & 3;
+  const sps = nalus(c, readUint8(c) & 31);
+  const pps = nalus(c, readUint8(c));
   const ext =
-    [100, 110, 122, 144].includes(avcProfileIndication) && view.bytesRemaining >= 4
-      ? { chromaFormat: view.readUint(1) & 3, bitDepthLuma: (view.readUint(1) & 7) + 8, bitDepthChroma: (view.readUint(1) & 7) + 8 }
+    [100, 110, 122, 144].includes(avcProfileIndication) && left(c) >= 4
+      ? { chromaFormat: readUint8(c) & 3, bitDepthLuma: (readUint8(c) & 7) + 8, bitDepthChroma: (readUint8(c) & 7) + 8 }
       : {};
   return { configurationVersion, avcProfileIndication, profileCompatibility, avcLevelIndication, lengthSizeMinusOne, sps, pps, ...ext };
 }
 
 /** ISO/IEC 14496-15 8.3.3.1 HEVCDecoderConfigurationRecord */
-function readHvcC(view: IsoBoxReadView) {
-  const configurationVersion = view.readUint(1);
-  const b1 = view.readUint(1);
-  const generalProfileCompatibilityFlags = view.readUint(4);
-  const generalConstraintIndicatorFlags = view.readData(6);
-  const generalLevelIdc = view.readUint(1);
-  const minSpatialSegmentationIdc = view.readUint(2) & 0x0fff;
-  const parallelismType = view.readUint(1) & 3;
-  const chromaFormatIdc = view.readUint(1) & 3;
-  const bitDepthLumaMinus8 = view.readUint(1) & 7;
-  const bitDepthChromaMinus8 = view.readUint(1) & 7;
-  const avgFrameRate = view.readUint(2);
-  const b21 = view.readUint(1);
-  const numOfArrays = view.readUint(1);
+function readHvcC(c: Cursor) {
+  const configurationVersion = readUint8(c);
+  const b1 = readUint8(c);
+  const generalProfileCompatibilityFlags = readUint32(c);
+  const generalConstraintIndicatorFlags = readBytes(c, 6);
+  const generalLevelIdc = readUint8(c);
+  const minSpatialSegmentationIdc = readUint16(c) & 0x0fff;
+  const parallelismType = readUint8(c) & 3;
+  const chromaFormatIdc = readUint8(c) & 3;
+  const bitDepthLumaMinus8 = readUint8(c) & 7;
+  const bitDepthChromaMinus8 = readUint8(c) & 7;
+  const avgFrameRate = readUint16(c);
+  const b21 = readUint8(c);
+  const numOfArrays = readUint8(c);
   const arrays: { nalUnitType: number; nalus: Uint8Array[] }[] = [];
   for (let i = 0; i < numOfArrays; i++) {
-    const nalUnitType = view.readUint(1) & 63;
-    arrays.push({ nalUnitType, nalus: nalus(view, view.readUint(2)) });
+    const nalUnitType = readUint8(c) & 63;
+    arrays.push({ nalUnitType, nalus: nalus(c, readUint16(c)) });
   }
   return {
     configurationVersion,
@@ -133,11 +150,11 @@ function readHvcC(view: IsoBoxReadView) {
 }
 
 /** AV1 ISOBMFF binding 2.3 AV1CodecConfigurationRecord */
-function readAv1C(view: IsoBoxReadView) {
-  const b0 = view.readUint(1);
-  const b1 = view.readUint(1);
-  const b2 = view.readUint(1);
-  const b3 = view.readUint(1);
+function readAv1C(c: Cursor) {
+  const b0 = readUint8(c);
+  const b1 = readUint8(c);
+  const b2 = readUint8(c);
+  const b3 = readUint8(c);
   return {
     marker: b0 >> 7,
     version: b0 & 127,
@@ -152,16 +169,16 @@ function readAv1C(view: IsoBoxReadView) {
     chromaSamplePosition: b2 & 3,
     initialPresentationDelayPresent: (b3 >> 4) & 1,
     initialPresentationDelayMinusOne: b3 & 15,
-    configOBUs: view.readData(view.bytesRemaining),
+    configOBUs: rest(c),
   };
 }
 
 /** VP Codec ISO Media File Format Binding: VPCodecConfigurationRecord */
-function readVpcC(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
-  const profile = view.readUint(1);
-  const level = view.readUint(1);
-  const b = view.readUint(1);
+function readVpcC(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const profile = readUint8(c);
+  const level = readUint8(c);
+  const b = readUint8(c);
   return {
     version,
     flags,
@@ -170,54 +187,54 @@ function readVpcC(view: IsoBoxReadView) {
     bitDepth: b >> 4,
     chromaSubsampling: (b >> 1) & 7,
     videoFullRangeFlag: b & 1,
-    colourPrimaries: view.readUint(1),
-    transferCharacteristics: view.readUint(1),
-    matrixCoefficients: view.readUint(1),
-    codecInitializationData: view.readData(view.readUint(2)),
+    colourPrimaries: readUint8(c),
+    transferCharacteristics: readUint8(c),
+    matrixCoefficients: readUint8(c),
+    codecInitializationData: readBytes(c, readUint16(c)),
   };
 }
 
 /** ISO/IEC 14496-1 ES_Descriptor with DecoderConfigDescriptor and AudioSpecificConfig (14496-3 1.6.2.1). */
-function readEsds(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
+function readEsds(c: Cursor) {
+  const { version, flags } = fullBox(c);
   const out: Record<string, number> = { version, flags };
   const size = () => {
     let n = 0;
     for (let i = 0; i < 4; i++) {
-      const b = view.readUint(1);
+      const b = readUint8(c);
       n = (n << 7) | (b & 127);
       if (!(b & 128)) break;
     }
     return n;
   };
-  while (view.bytesRemaining >= 2) {
-    const tag = view.readUint(1);
+  while (left(c) >= 2) {
+    const tag = readUint8(c);
     const len = size();
-    const end = view.cursor + len;
+    const end = c.pos + len;
     if (tag === 0x03) {
-      out.esId = view.readUint(2);
-      const f = view.readUint(1);
-      if (f & 0x80) view.jump(2); // dependsOn_ES_ID
-      if (f & 0x40) view.jump(view.readUint(1)); // URL
-      if (f & 0x20) view.jump(2); // OCR_ES_Id
+      out.esId = readUint16(c);
+      const f = readUint8(c);
+      if (f & 0x80) c.pos += 2; // dependsOn_ES_ID
+      if (f & 0x40) c.pos += readUint8(c); // URL
+      if (f & 0x20) c.pos += 2; // OCR_ES_Id
       continue; // children follow inline
     }
     if (tag === 0x04) {
-      out.objectTypeIndication = view.readUint(1);
-      out.streamType = view.readUint(1) >> 2;
-      out.bufferSizeDB = view.readUint(3);
-      out.maxBitrate = view.readUint(4);
-      out.avgBitrate = view.readUint(4);
+      out.objectTypeIndication = readUint8(c);
+      out.streamType = readUint8(c) >> 2;
+      out.bufferSizeDB = readUint24(c);
+      out.maxBitrate = readUint32(c);
+      out.avgBitrate = readUint32(c);
       continue;
     }
     if (tag === 0x05 && len >= 2) {
-      const b0 = view.readUint(1);
-      const b1 = view.readUint(1);
+      const b0 = readUint8(c);
+      const b1 = readUint8(c);
       let aot = b0 >> 3;
       let sfi = ((b0 & 7) << 1) | (b1 >> 7);
       let chan = (b1 >> 3) & 15;
       if (aot === 31 && len >= 3) {
-        const b2 = view.readUint(1);
+        const b2 = readUint8(c);
         aot = 32 + (((b0 & 7) << 3) | (b1 >> 5));
         sfi = (b1 >> 1) & 15;
         chan = ((b1 & 1) << 3) | (b2 >> 5);
@@ -226,38 +243,63 @@ function readEsds(view: IsoBoxReadView) {
       out.samplingFrequencyIndex = sfi;
       out.channelConfiguration = chan;
     }
-    view.jump(Math.max(0, end - view.cursor)); // rest of this descriptor (or an unknown one)
+    c.pos += Math.max(0, Math.min(end, c.end) - c.pos); // rest of this descriptor (or an unknown one)
   }
   return out;
 }
 
 /** Opus in ISOBMFF: OpusSpecificBox */
-function readDOps(view: IsoBoxReadView) {
+function readDOps(c: Cursor) {
   return {
-    version: view.readUint(1),
-    outputChannelCount: view.readUint(1),
-    preSkip: view.readUint(2),
-    inputSampleRate: view.readUint(4),
-    outputGain: view.readInt(2),
-    channelMappingFamily: view.readUint(1),
+    version: readUint8(c),
+    outputChannelCount: readUint8(c),
+    preSkip: readUint16(c),
+    inputSampleRate: readUint32(c),
+    outputGain: readInt16(c),
+    channelMappingFamily: readUint8(c),
   };
 }
 
-/** Library defaults plus readers it lacks: more sample entries and their extension boxes, CENC sample boxes, codec configuration records. */
-export const readerConfig: IsoBoxReadViewConfig = {
-  readers: {
-    ...defaultReaderConfig().readers,
-    ...mediaReaders,
-    sgpd: readSgpd,
-    sbgp: readSbgp,
-    senc: readSenc,
-    saiz: readSaiz,
-    saio: readSaio,
-    avcC: readAvcC,
-    hvcC: readHvcC,
-    av1C: readAv1C,
-    vpcC: readVpcC,
-    esds: readEsds,
-    dOps: readDOps,
-  },
+/** A reader here returns the fields of its box; the library wants the box with its `type`. */
+const typed =
+  (read: (c: Cursor) => object) =>
+  (c: Cursor, type: string) => ({ type, ...read(c) });
+
+/** The library reads a container with no reader itself; a reader here lets `trackReaders` record its extent. */
+const readContainer = (c: Cursor, type: string) => ({ type, boxes: readChildBoxes(c) });
+
+const custom: Record<string, (c: Cursor) => object> = {
+  ...mediaReaders,
+  sgpd: readSgpd,
+  sbgp: readSbgp,
+  senc: readSenc,
+  saiz: readSaiz,
+  saio: readSaio,
+  avcC: readAvcC,
+  hvcC: readHvcC,
+  av1C: readAv1C,
+  vpcC: readVpcC,
+  esds: readEsds,
+  dOps: readDOps,
 };
+
+/**
+ * Library defaults plus readers it lacks: more sample entries and their extension boxes, CENC sample boxes,
+ * codec configuration records. Each reader records the extent of its box (`src/extent.ts`).
+ */
+// ponytail: the custom box types are not declared in IsoCustomBoxMap, so the map is cast; declare them to type `isIsoBoxType` narrowing
+export const readerConfig: IsoBoxReadConfig = {
+  readers: trackReaders({
+    ...Object.fromEntries(CONTAINERS.map((t) => [t, readContainer])),
+    ...(createDefaultReaderConfig().readers as Record<string, (c: Cursor, type: string) => { type: string }>),
+    ...mediaEntryReaders,
+    ...Object.fromEntries(Object.entries(custom).map(([t, read]) => [t, typed(read)])),
+  }) as IsoBoxReaderMap,
+};
+
+/** Parses the boxes of `bytes` with `readerConfig`; `extentOf` then knows where each box is. */
+export function readBoxes(bytes: Uint8Array): ParsedIsoBox[] {
+  const boxes = readIsoBoxes(bytes, readerConfig);
+  trackRawBoxes(boxes, bytes, childrenOf);
+  return boxes;
+}

@@ -7,9 +7,8 @@ import { issuesOf, warningsOf } from '../src/checks';
 import { dashIssues } from '../src/dash-checks';
 import { collectFindings, groupFindings, issueText, matchesGroup, severityCounts, type Issue } from '../src/findings';
 import { addMpd, type MpdEntry } from '../src/mpd/store';
+import { box } from './box';
 
-const box = (type: string, fields: Record<string, unknown> = {}, boxes?: unknown[]): ParsedIsoBox =>
-  ({ type, ...fields, ...(boxes ? { boxes } : {}) }) as unknown as ParsedIsoBox;
 const seg = (url: string, boxes: ParsedIsoBox[], time = 1000): Segment => ({ url, time: new Date(time), bytes: new Uint8Array(16), boxes });
 // media segment whose tfhd lacks default-base-is-moof and whose traf has no tfdt
 const media = (url: string, time?: number) =>

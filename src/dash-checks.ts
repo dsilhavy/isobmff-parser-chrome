@@ -1,6 +1,7 @@
 import type { ParsedIsoBox } from '@svta/cml-iso-bmff';
 import { childrenOf, findBox } from './boxes';
 import type { Segment } from './capture';
+import { extentOf } from './extent';
 import { DASH, issueText, type Issue } from './findings';
 
 /**
@@ -55,7 +56,7 @@ const REQUIRES: Record<string, string> = {
   'sims-ssix': "A Sub-Indexed Media Segment (brand 'sims') contains an 'ssix'.",
   'ssix-after-sidx': "An 'ssix' immediately follows the 'sidx' it refines.",
 };
-const sizeOf = (b: ParsedIsoBox) => (f(b).largesize as number | undefined) ?? b.size;
+const sizeOf = (b: ParsedIsoBox) => extentOf(b).size;
 
 const DEFAULT_BASE_IS_MOOF = 0x020000;
 const BASE_DATA_OFFSET_PRESENT = 0x000001;
@@ -77,7 +78,8 @@ function initRules(top: ParsedIsoBox[]): Issue[] {
   if (!childrenOf(moov).some((b) => b.type === 'mvex')) out.push(d('init-mvex', '6.3.4', "'moov' without 'mvex' (no movie fragments announced)"));
   for (const type of ['stts', 'stsc', 'stco', 'co64', 'stsz', 'stz2']) {
     for (const b of all([moov], type)) {
-      const n = (f(b).entryCount ?? f(b).sampleCount) as number | undefined;
+      // stsc/stco/co64/stsz/stz2 readers here keep their counts; the library's stts has only its entries
+      const n = (f(b).entryCount ?? f(b).sampleCount ?? (f(b).entries as unknown[] | undefined)?.length) as number | undefined;
       if (n) out.push(d('init-sample-tables', '6.3.4', 'Sample table in the Initialization Segment is not empty', `'${type}' has ${n} ${type === 'stsz' || type === 'stz2' ? 'samples' : 'entries'}`, `'${type}' in the Initialization Segment has ${n} ${type === 'stsz' || type === 'stz2' ? 'samples' : 'entries'} (shall be empty)`));
     }
   }

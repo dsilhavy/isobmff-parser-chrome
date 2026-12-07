@@ -85,11 +85,11 @@ export function eventsOf(segments: Segment[], lanes: Lane[]): Event[] {
   for (const segment of segments) {
     for (const box of emsgs(segment.boxes)) {
       let t: number;
-      if (box.version === 1) t = box.presentationTime / box.timescale;
+      if (box.version === 1) t = (box.presentationTime ?? NaN) / box.timescale;
       else {
         const lane = lanes.find((l) => l.timescale && l.spans.some((s) => s.segment === segment));
         const span = lane?.spans.find((s) => s.segment === segment);
-        t = lane && span ? span.start / lane.timescale! + box.presentationTimeDelta / box.timescale : NaN;
+        t = lane && span ? span.start / lane.timescale! + (box.presentationTimeDelta ?? NaN) / box.timescale : NaN;
       }
       out.push({ segment, box, t, label: box.schemeIdUri.split(/[:/]/).filter(Boolean).pop() ?? box.schemeIdUri });
     }

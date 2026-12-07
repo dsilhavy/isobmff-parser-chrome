@@ -1,4 +1,20 @@
-import { createAudioSampleEntryReader, createVisualSampleEntryReader, type IsoBoxReadView } from '@svta/cml-iso-bmff';
+import {
+  readAudioSampleEntry,
+  readBytes,
+  readChildBoxes,
+  readFourCc,
+  readTerminatedUtf8,
+  readUint16,
+  readUint24,
+  readUint32,
+  readUint8,
+  readVisualSampleEntry,
+  readWideUint,
+  type IsoBoxReadCursor,
+} from '@svta/cml-iso-bmff';
+import { fullBox, left, rest } from './cursor';
+
+type Cursor = IsoBoxReadCursor;
 
 /**
  * Sample entries the library has no reader for (so their child boxes would stay opaque),
@@ -32,26 +48,25 @@ export class Bits {
   }
 }
 
-const rest = (view: IsoBoxReadView) => view.readData(view.bytesRemaining);
-const bitsOf = (view: IsoBoxReadView) => new Bits(rest(view));
+const bitsOf = (c: Cursor) => new Bits(rest(c));
 /** NUL-terminated UTF-8 string, or the rest of the box when the terminator is missing. */
-const cstr = (view: IsoBoxReadView): string => (view.bytesRemaining > 0 ? (view.readUtf8(-1) as string) : '');
+const cstr = readTerminatedUtf8;
 
 // ---------- sample entries (ISO/IEC 14496-12 8.5.2, 12.x) ----------
 
-const sampleEntryHeader = (view: IsoBoxReadView) => {
-  view.jump(6); // reserved
-  return { dataReferenceIndex: view.readUint(2) };
+const sampleEntryHeader = (c: Cursor) => {
+  c.pos += 6; // reserved
+  return { dataReferenceIndex: readUint16(c) };
 };
 
 /** XMLSubtitleSampleEntry ('stpp', 12.6.3): namespaces, schema locations, auxiliary MIME types, then boxes. */
-function readStpp(view: IsoBoxReadView) {
-  return { ...sampleEntryHeader(view), namespace: cstr(view), schemaLocation: cstr(view), auxiliaryMimeTypes: cstr(view), boxes: view.readBoxes() };
+function readStpp(c: Cursor) {
+  return { ...sampleEntryHeader(c), namespace: cstr(c), schemaLocation: cstr(c), auxiliaryMimeTypes: cstr(c), boxes: readChildBoxes(c) };
 }
 
 /** PlainTextSampleEntry ('wvtt', ISO/IEC 14496-30): only boxes (vttC, vlab, btrt) after the header. */
-function readBoxesAfterHeader(view: IsoBoxReadView) {
-  return { ...sampleEntryHeader(view), boxes: view.readBoxes() };
+function readBoxesAfterHeader(c: Cursor) {
+  return { ...sampleEntryHeader(c), boxes: readChildBoxes(c) };
 }
 
 const AUDIO_ENTRIES = ['ac-3', 'ec-3', 'ac-4', 'Opus', 'fLaC', 'mha1', 'mha2', 'mhm1', 'mhm2', 'dtsc', 'dtse', 'dtsh', 'dtsl', 'dtsx', 'ipcm', 'fpcm', 'alac'];
@@ -60,18 +75,18 @@ const VISUAL_ENTRIES = ['vp08', 'vp09', 'av01', 'dvh1', 'dvhe', 'dvav', 'dva1', 
 // ---------- 12.1 visual sample entry extensions ----------
 
 /** BitRateBox 'btrt' (8.5.2.2) */
-function readBtrt(view: IsoBoxReadView) {
-  return { bufferSizeDB: view.readUint(4), maxBitrate: view.readUint(4), avgBitrate: view.readUint(4) };
+function readBtrt(c: Cursor) {
+  return { bufferSizeDB: readUint32(c), maxBitrate: readUint32(c), avgBitrate: readUint32(c) };
 }
 
 /** PixelAspectRatioBox 'pasp' (12.1.4) */
-function readPasp(view: IsoBoxReadView) {
-  return { hSpacing: view.readUint(4), vSpacing: view.readUint(4) };
+function readPasp(c: Cursor) {
+  return { hSpacing: readUint32(c), vSpacing: readUint32(c) };
 }
 
 /** CleanApertureBox 'clap' (12.1.4) */
-function readClap(view: IsoBoxReadView) {
-  const r = () => view.readUint(4);
+function readClap(c: Cursor) {
+  const r = () => readUint32(c);
   return {
     cleanApertureWidthN: r(), cleanApertureWidthD: r(), cleanApertureHeightN: r(), cleanApertureHeightD: r(),
     horizOffN: r(), horizOffD: r(), vertOffN: r(), vertOffD: r(),
@@ -79,85 +94,80 @@ function readClap(view: IsoBoxReadView) {
 }
 
 /** ColourInformationBox 'colr' (12.1.5): nclx code points (ITU-T H.273) or an ICC profile. */
-function readColr(view: IsoBoxReadView) {
-  const colourType = view.readString(4);
+function readColr(c: Cursor) {
+  const colourType = readFourCc(c);
   if (colourType === 'nclx' || colourType === 'nclc') {
-    const out = { colourType, colourPrimaries: view.readUint(2), transferCharacteristics: view.readUint(2), matrixCoefficients: view.readUint(2) };
-    return colourType === 'nclx' && view.bytesRemaining ? { ...out, fullRangeFlag: view.readUint(1) >> 7 } : out;
+    const out = { colourType, colourPrimaries: readUint16(c), transferCharacteristics: readUint16(c), matrixCoefficients: readUint16(c) };
+    return colourType === 'nclx' && left(c) ? { ...out, fullRangeFlag: readUint8(c) >> 7 } : out;
   }
-  return { colourType, iccProfile: rest(view) };
+  return { colourType, iccProfile: rest(c) };
 }
 
 /** ContentLightLevelBox 'clli' (12.1.6), cd/m² */
-function readClli(view: IsoBoxReadView) {
-  return { maxContentLightLevel: view.readUint(2), maxPicAverageLightLevel: view.readUint(2) };
+function readClli(c: Cursor) {
+  return { maxContentLightLevel: readUint16(c), maxPicAverageLightLevel: readUint16(c) };
 }
 
 /** MasteringDisplayColourVolumeBox 'mdcv' (12.1.7): chromaticities in 0.00002 units, luminance in 0.0001 cd/m². */
-function readMdcv(view: IsoBoxReadView) {
+function readMdcv(c: Cursor) {
   const displayPrimaries: { x: number; y: number }[] = [];
-  for (let c = 0; c < 3; c++) displayPrimaries.push({ x: view.readUint(2), y: view.readUint(2) });
+  for (let i = 0; i < 3; i++) displayPrimaries.push({ x: readUint16(c), y: readUint16(c) });
   return {
     displayPrimaries,
-    whitePointX: view.readUint(2),
-    whitePointY: view.readUint(2),
-    maxDisplayMasteringLuminance: view.readUint(4),
-    minDisplayMasteringLuminance: view.readUint(4),
+    whitePointX: readUint16(c),
+    whitePointY: readUint16(c),
+    maxDisplayMasteringLuminance: readUint32(c),
+    minDisplayMasteringLuminance: readUint32(c),
   };
 }
 
 // ---------- 12.2 audio sample entry extensions ----------
 
 /** ChannelLayout 'chnl' (12.2.4). v0 explicit positions need the entry's channel count, so they stay raw. */
-function readChnl(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
+function readChnl(c: Cursor) {
+  const { version, flags } = fullBox(c);
   const out: Record<string, unknown> = { version, flags };
   const CHANNELS = 1;
   const OBJECTS = 2;
   if (version === 0) {
-    const streamStructure = (out.streamStructure = view.readUint(1));
+    const streamStructure = (out.streamStructure = readUint8(c));
     if (streamStructure & CHANNELS) {
-      const definedLayout = (out.definedLayout = view.readUint(1));
-      if (definedLayout === 0) out.speakerPositions = rest(view);
-      else out.omittedChannelsMap = view.readUint(8);
+      const definedLayout = (out.definedLayout = readUint8(c));
+      if (definedLayout === 0) out.speakerPositions = rest(c);
+      else out.omittedChannelsMap = readWideUint(c, 8);
     }
-    if (streamStructure & OBJECTS && view.bytesRemaining) out.objectCount = view.readUint(1);
+    if (streamStructure & OBJECTS && left(c)) out.objectCount = readUint8(c);
     return out;
   }
-  const b = view.readUint(1);
+  const b = readUint8(c);
   const streamStructure = (out.streamStructure = b >> 4);
   out.formatOrdering = b & 15;
-  out.baseChannelCount = view.readUint(1);
+  out.baseChannelCount = readUint8(c);
   if (streamStructure & CHANNELS) {
-    const definedLayout = (out.definedLayout = view.readUint(1));
+    const definedLayout = (out.definedLayout = readUint8(c));
     if (definedLayout === 0) {
-      out.layoutChannelCount = view.readUint(1);
-      out.speakerPositions = rest(view);
+      out.layoutChannelCount = readUint8(c);
+      out.speakerPositions = rest(c);
     } else {
-      const c = view.readUint(1);
-      out.channelOrderDefinition = (c >> 1) & 7;
-      if (c & 1) out.omittedChannelsMap = view.readUint(8);
+      const order = readUint8(c);
+      out.channelOrderDefinition = (order >> 1) & 7;
+      if (order & 1) out.omittedChannelsMap = readWideUint(c, 8);
     }
   }
   return out;
 }
 
-/** Plain containers: AudioLoudnessBox 'ludt' (12.2.7) holds 'tlou'/'alou'. */
-function readContainer(view: IsoBoxReadView) {
-  return { boxes: view.readBoxes() };
-}
-
 // ---------- codec configuration boxes ----------
 
 /** AC3SpecificBox 'dac3' (ETSI TS 102 366 F.4) */
-function readDac3(view: IsoBoxReadView) {
-  const b = bitsOf(view);
+function readDac3(c: Cursor) {
+  const b = bitsOf(c);
   return { fscod: b.u(2), bsid: b.u(5), bsmod: b.u(3), acmod: b.u(3), lfeon: b.u(1), bitRateCode: b.u(5) };
 }
 
 /** EC3SpecificBox 'dec3' (ETSI TS 102 366 F.6), with the Dolby Atmos (JOC) extension when present. */
-function readDec3(view: IsoBoxReadView) {
-  const b = bitsOf(view);
+function readDec3(c: Cursor) {
+  const b = bitsOf(c);
   const dataRate = b.u(13);
   const numIndSub = b.u(3) + 1;
   const substreams: Record<string, number>[] = [];
@@ -188,8 +198,8 @@ function readDec3(view: IsoBoxReadView) {
  * the version and `mdcompat` that the codec string needs.
  */
 // ponytail: stops after the first presentation's mdcompat; the rest of ac4_presentation_v1_dsi is not walked
-function readDac4(view: IsoBoxReadView) {
-  const b = bitsOf(view);
+function readDac4(c: Cursor) {
+  const b = bitsOf(c);
   const out: Record<string, unknown> = {
     ac4DsiVersion: b.u(3),
     bitstreamVersion: b.u(7),
@@ -221,16 +231,16 @@ function readDac4(view: IsoBoxReadView) {
 }
 
 /** FLACSpecificBox 'dfLa' (FLAC in ISOBMFF): metadata blocks, STREAMINFO decoded. */
-function readDfLa(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
+function readDfLa(c: Cursor) {
+  const { version, flags } = fullBox(c);
   const out: Record<string, unknown> = { version, flags };
   const blocks: { type: number; length: number }[] = [];
-  while (view.bytesRemaining >= 4) {
-    const h = view.readUint(1);
-    const length = view.readUint(3);
+  while (left(c) >= 4) {
+    const h = readUint8(c);
+    const length = readUint24(c);
     const type = h & 127;
     blocks.push({ type, length });
-    const data = view.readData(Math.min(length, view.bytesRemaining));
+    const data = readBytes(c, Math.min(length, left(c)));
     if (type === 0 && data.length >= 18) {
       const b = new Bits(data);
       out.minBlockSize = b.u(16);
@@ -249,8 +259,8 @@ function readDfLa(view: IsoBoxReadView) {
 }
 
 /** DOVIDecoderConfigurationRecord 'dvcC' / 'dvvC' / 'dvwC' (Dolby Vision streams within ISOBMFF). */
-function readDvcC(view: IsoBoxReadView) {
-  const b = bitsOf(view);
+function readDvcC(c: Cursor) {
+  const b = bitsOf(c);
   return {
     dvVersionMajor: b.u(8),
     dvVersionMinor: b.u(8),
@@ -264,9 +274,9 @@ function readDvcC(view: IsoBoxReadView) {
 }
 
 /** VvcConfigurationBox 'vvcC' (ISO/IEC 14496-15 11.2.4.2): header and VvcPTLRecord; NAL arrays stay raw. */
-function readVvcC(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
-  const b = bitsOf(view);
+function readVvcC(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const b = bitsOf(c);
   b.skip(5);
   const out: Record<string, unknown> = { version, flags, lengthSizeMinusOne: b.u(2) };
   const ptlPresent = b.u(1);
@@ -297,12 +307,12 @@ function readVvcC(view: IsoBoxReadView) {
 }
 
 /** MHAConfigurationBox 'mhaC' (ISO/IEC 23008-3 20.5) */
-function readMhaC(view: IsoBoxReadView) {
-  const configurationVersion = view.readUint(1);
-  const mpegh3daProfileLevelIndication = view.readUint(1);
-  const referenceChannelLayout = view.readUint(1);
-  const len = view.bytesRemaining >= 2 ? view.readUint(2) : 0;
-  return { configurationVersion, mpegh3daProfileLevelIndication, referenceChannelLayout, mpegh3daConfig: view.readData(Math.min(len, view.bytesRemaining)) };
+function readMhaC(c: Cursor) {
+  const configurationVersion = readUint8(c);
+  const mpegh3daProfileLevelIndication = readUint8(c);
+  const referenceChannelLayout = readUint8(c);
+  const len = left(c) >= 2 ? readUint16(c) : 0;
+  return { configurationVersion, mpegh3daProfileLevelIndication, referenceChannelLayout, mpegh3daConfig: readBytes(c, Math.min(len, left(c))) };
 }
 
 // ---------- sample tables (8.6–8.7): only counts matter for fragmented streams, entries kept for small tables ----------
@@ -310,45 +320,50 @@ function readMhaC(view: IsoBoxReadView) {
 const MAX_ENTRIES = 1000;
 
 /** SampleToChunkBox 'stsc' (8.7.4) */
-function readStsc(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
-  const entryCount = view.readUint(4);
+function readStsc(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const entryCount = readUint32(c);
   const entries: { firstChunk: number; samplesPerChunk: number; sampleDescriptionIndex: number }[] = [];
-  for (let i = 0; i < Math.min(entryCount, MAX_ENTRIES) && view.bytesRemaining >= 12; i++) {
-    entries.push({ firstChunk: view.readUint(4), samplesPerChunk: view.readUint(4), sampleDescriptionIndex: view.readUint(4) });
+  for (let i = 0; i < Math.min(entryCount, MAX_ENTRIES) && left(c) >= 12; i++) {
+    entries.push({ firstChunk: readUint32(c), samplesPerChunk: readUint32(c), sampleDescriptionIndex: readUint32(c) });
   }
   return { version, flags, entryCount, entries };
 }
 
 /** ChunkOffsetBox 'stco' / 'co64' (8.7.5) */
-const chunkOffsets = (size: number) => (view: IsoBoxReadView) => {
-  const { version, flags } = view.readFullBox();
-  const entryCount = view.readUint(4);
+const chunkOffsets = (size: number) => (c: Cursor) => {
+  const { version, flags } = fullBox(c);
+  const entryCount = readUint32(c);
   const chunkOffset: number[] = [];
-  for (let i = 0; i < Math.min(entryCount, MAX_ENTRIES) && view.bytesRemaining >= size; i++) chunkOffset.push(view.readUint(size));
+  for (let i = 0; i < Math.min(entryCount, MAX_ENTRIES) && left(c) >= size; i++) chunkOffset.push(readWideUint(c, size as 4 | 8));
   return { version, flags, entryCount, chunkOffset };
 };
 
 /** SampleSizeBox 'stsz' (8.7.3.2) */
-function readStsz(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
-  const sampleSize = view.readUint(4);
-  const sampleCount = view.readUint(4);
+function readStsz(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  const sampleSize = readUint32(c);
+  const sampleCount = readUint32(c);
   const entrySize: number[] = [];
-  if (sampleSize === 0) for (let i = 0; i < Math.min(sampleCount, MAX_ENTRIES) && view.bytesRemaining >= 4; i++) entrySize.push(view.readUint(4));
+  if (sampleSize === 0) for (let i = 0; i < Math.min(sampleCount, MAX_ENTRIES) && left(c) >= 4; i++) entrySize.push(readUint32(c));
   return { version, flags, sampleSize, sampleCount, ...(sampleSize === 0 ? { entrySize } : {}) };
 }
 
 /** CompactSampleSizeBox 'stz2' (8.7.3.3); sizes stay packed. */
-function readStz2(view: IsoBoxReadView) {
-  const { version, flags } = view.readFullBox();
-  view.jump(3);
-  return { version, flags, fieldSize: view.readUint(1), sampleCount: view.readUint(4), entrySizes: rest(view) };
+function readStz2(c: Cursor) {
+  const { version, flags } = fullBox(c);
+  c.pos += 3;
+  return { version, flags, fieldSize: readUint8(c), sampleCount: readUint32(c), entrySizes: rest(c) };
 }
 
-export const mediaReaders = {
-  ...Object.fromEntries(AUDIO_ENTRIES.map((t) => [t, createAudioSampleEntryReader(t)])),
-  ...Object.fromEntries(VISUAL_ENTRIES.map((t) => [t, createVisualSampleEntryReader(t)])),
+/** Sample entry readers, by type (the library's own readers, under the types its default config lacks). */
+export const mediaEntryReaders = {
+  ...Object.fromEntries(AUDIO_ENTRIES.map((t) => [t, readAudioSampleEntry])),
+  ...Object.fromEntries(VISUAL_ENTRIES.map((t) => [t, readVisualSampleEntry])),
+} as Record<string, (c: Cursor, type: string) => { type: string }>;
+
+/** Readers of the other boxes here; each returns the fields of its box, without `type`. */
+export const mediaReaders: Record<string, (c: Cursor) => object> = {
   stpp: readStpp,
   wvtt: readBoxesAfterHeader,
   btrt: readBtrt,
@@ -358,7 +373,6 @@ export const mediaReaders = {
   clli: readClli,
   mdcv: readMdcv,
   chnl: readChnl,
-  ludt: readContainer,
   dac3: readDac3,
   dec3: readDec3,
   dac4: readDac4,
@@ -373,4 +387,4 @@ export const mediaReaders = {
   co64: chunkOffsets(8),
   stsz: readStsz,
   stz2: readStz2,
-} as Record<string, (view: IsoBoxReadView) => unknown>;
+};

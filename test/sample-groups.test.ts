@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readIsoBoxes, type ParsedIsoBox, type TrackRunBox } from '@svta/cml-iso-bmff';
+import { type ParsedIsoBox, type TrackRunBox } from '@svta/cml-iso-bmff';
 import type { Segment } from '../src/capture';
 import { warningsOf } from '../src/checks';
 import { segmentKids } from '../src/eme/model';
 import { derived } from '../src/field-model';
-import { readerConfig } from '../src/readers';
+import { readBoxes } from '../src/readers';
 import { groupLabel, initGroups, seigKids, trafGroupWarnings, trafSampleGroups, type SbgpBox, type SgpdBox } from '../src/sample-groups';
 import { trunSamples } from '../src/samples';
 
@@ -16,7 +16,7 @@ const bytesOf = (type: string, ...parts: number[][]): number[] => {
   const payload = parts.flat();
   return [...u32(8 + payload.length), ...fcc(type), ...payload];
 };
-const parse = (bytes: number[]) => readIsoBoxes(new Uint8Array(bytes), readerConfig) as unknown as ParsedIsoBox[];
+const parse = (bytes: number[]) => readBoxes(new Uint8Array(bytes)) as unknown as ParsedIsoBox[];
 const children = (b: ParsedIsoBox) => (b as unknown as { boxes: ParsedIsoBox[] }).boxes;
 
 const KID_A = '11111111-2222-3333-4444-555555555555';
@@ -88,7 +88,7 @@ test('trafSampleGroups: samples without sbgp take the sgpd v2 default', () => {
 test('trunSamples: group labels follow the sample index across truns', () => {
   const kids = children(traf);
   const truns = kids.filter((b) => b.type === 'trun') as unknown as (TrackRunBox & ParsedIsoBox)[];
-  const moof = { type: 'moof', size: 8, view: { byteOffset: 0 }, boxes: [traf] } as unknown as ParsedIsoBox;
+  const moof = { type: 'moof', boxes: [traf] } as unknown as ParsedIsoBox;
   const segment: Segment = { url: 'https://a/1.m4s', time: new Date(), bytes: new Uint8Array(), boxes: [moof] };
   const second = trunSamples(segment, moof, traf, truns[1], {}, undefined, initGroups(init, 1));
   assert.deepEqual(second.map((s) => s.groups), ['seig 11111111…', 'seig 11111111…']);
