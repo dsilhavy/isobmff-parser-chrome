@@ -77,6 +77,14 @@ test('codecString: AV1, VP9, AAC, others', () => {
   assert.equal(codecString(box('avc1')), undefined);
 });
 
+test('codecString: a configuration box its reader could not read gives no codec string', () => {
+  // a reader that throws leaves the box raw: type and bytes, no fields (src/extent.ts)
+  const raw = (type: string) => ({ type, bytes: new Uint8Array([0, 0, 0, 10, ...[...type].map((c) => c.charCodeAt(0)), 1, 0x64]), headerSize: 8 });
+  assert.equal(codecString(box('avc1', {}, [raw('avcC')])), undefined);
+  assert.equal(codecString(box('hvc1', {}, [raw('hvcC')])), undefined);
+  assert.equal(codecString(box('av01', {}, [raw('av1C')])), undefined);
+});
+
 test('codecString: encrypted entries use the original format from sinf/frma', () => {
   const encv = box('encv', {}, [box('avcC', { avcProfileIndication: 0x64, profileCompatibility: 0, avcLevelIndication: 0x28 }), box('sinf', {}, [box('frma', { dataFormat: 0x61766331 })])]);
   assert.equal(codecString(encv), 'avc1.640028');

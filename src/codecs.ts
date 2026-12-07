@@ -1,4 +1,5 @@
 import type { ParsedIsoBox, ProtectionSystemSpecificHeaderBox } from '@svta/cml-iso-bmff';
+import { isRawBox } from './boxes';
 import { hexUuid } from './eme/bytes';
 import { decodeProto } from './eme/parse/protobuf';
 import { wrmHeaderKids } from './eme/parse/playready';
@@ -37,7 +38,8 @@ export function kidsOf(pssh: ProtectionSystemSpecificHeaderBox): string[] {
 
 type Fields = Record<string, unknown>;
 const kids = (box: unknown): ParsedIsoBox[] => (box as { boxes?: ParsedIsoBox[] } | undefined)?.boxes ?? [];
-const child = (box: unknown, type: string): Fields | undefined => kids(box).find((b) => b.type === type) as Fields | undefined;
+/** A decoded child box: a raw one (no reader, or its reader failed) has no fields to build a codec string from. */
+const child = (box: unknown, type: string): Fields | undefined => kids(box).find((b) => b.type === type && !isRawBox(b)) as Fields | undefined;
 const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
 const pad2 = (n: unknown) => String(n).padStart(2, '0');
 const fourccOf = (v: unknown): string | undefined =>
